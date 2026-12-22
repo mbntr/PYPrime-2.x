@@ -1,26 +1,8 @@
 # PYPrime — native macOS
 
 A native macOS rebuild of [PYPrime](https://github.com/mbntr/PYPrime-2.x),
-the prime-sieve CPU benchmark. The benchmark core is the original Cython
-sieve and scoring, ported to plain C; the interface is a modern SwiftUI app.
-No Python, no third-party runtime dependencies — everything ships inside
-the app.
-
-**Current build: 2.4.0.261222.1** (see [Versioning](#versioning) below).
-
-## Features
-
-- **Universal binary** — Apple Silicon and Intel, macOS 13 and later.
-- **System card** — SoC, core count with an expandable per-cluster view
-  (live P/E clocks, published maxima, core-type pills), clock rate,
-  memory size and type/speed, macOS version, benchmark version.
-- **Benchmark** — every sieve size from 1M up to 32B (2B by default),
-  configurable run count, per-run results with validity checks, and
-  copyable summary text.
-- **History** — past sessions are kept locally and can be expanded,
-  compared, or deleted.
-- **No Python** — the sieve runs natively in C, matching the original
-  benchmark's performance.
+The benchmark core is the original Cython sieve and scoring, ported to plain C; 
+the interface has been updated to a modern all in one SwiftUI app.
 
 ## Building from source
 
@@ -70,5 +52,4 @@ number counts revisions within a day.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The sieve core derives from the original
-PYPrime (© 2021 Jaakko P.).
+MIT — see [LICENSE](LICENSE).
