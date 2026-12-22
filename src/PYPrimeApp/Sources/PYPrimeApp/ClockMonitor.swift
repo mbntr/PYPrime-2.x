@@ -19,6 +19,11 @@ final class ClockMonitor: ObservableObject {
     private var sampler: SoCSampler?
     private var timer: Timer?
     private let queue = DispatchQueue.global(qos: .utility)
+    /// Chip name, used only to map IOReport channel names (PCPU/MCPU/ECPU)
+    /// to core tiers — the channel letter is not a tier on M5.
+    let chip: String
+
+    init(chip: String = SystemInfo.current.chip) { self.chip = chip }
 
     func start() {
         guard sampler == nil else { return }
@@ -66,13 +71,13 @@ final class ClockMonitor: ObservableObject {
         }
     }
 
-    var peakSuperGHz: Double? { peakGHz(containing: "SCPU") }
-    var peakPerformanceGHz: Double? { peakGHz(containing: "PCPU") }
-    var peakEfficiencyGHz: Double? { peakGHz(containing: "ECPU") }
+    var peakSuperGHz: Double? { peakGHz(forTier: "S") }
+    var peakPerformanceGHz: Double? { peakGHz(forTier: "P") }
+    var peakEfficiencyGHz: Double? { peakGHz(forTier: "E") }
 
-    private func peakGHz(containing substring: String) -> Double? {
+    private func peakGHz(forTier label: String) -> Double? {
         peaksMHz
-            .filter { $0.key.contains(substring) }
+            .filter { SystemInfo.tierLabel(chip: chip, channel: $0.key) == label }
             .values.max()
             .map { $0 / 1000 }
     }
@@ -93,5 +98,6 @@ final class ClockMonitor: ObservableObject {
     var peakSuperGHz: Double? { nil }
     var peakPerformanceGHz: Double? { nil }
     var peakEfficiencyGHz: Double? { nil }
+    let chip: String = ""
 }
 #endif

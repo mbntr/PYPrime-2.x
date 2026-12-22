@@ -12,12 +12,17 @@ final class PaneState: ObservableObject {
     @Published var confirmClear = false
 }
 
-private func clusterLabel(_ name: String) -> String {
-    if name.contains("SCPU") { return "Super" }
-    if name.contains("PCPU") { return "Performance" }
-    if name.contains("ECPU") { return "Efficiency" }
-    if name.contains("MCPU") { return "Medium" }
-    return name
+/// Full tier name for a live clock channel, resolved against the
+/// running chip — the channel letter is not a tier (on M5, PCPU is the
+/// super tier and MCPU the second tier). See SystemInfo.tierLabel.
+private func clusterLabel(_ name: String, chip: String) -> String {
+    switch SystemInfo.tierLabel(chip: chip, channel: name) {
+    case "S": return "Super"
+    case "P": return "Performance"
+    case "E": return "Efficiency"
+    case "M": return "Medium"
+    default: return name
+    }
 }
 
 // MARK: - Window chrome
@@ -352,11 +357,7 @@ struct ContentView: View {
     /// session prefixed with ≥ when the chip isn't in the table yet.
     private func clusterMaxText(_ name: String) -> (text: String, help: String?) {
         let observed = clock.peaksMHz[name]
-        let published: Double?
-        if name.contains("SCPU") { published = info.maxSuperGHz }
-        else if name.contains("PCPU") { published = info.maxPerfGHz }
-        else if name.contains("ECPU") { published = info.maxEffGHz }
-        else { published = nil }
+        let published = info.maxGHz(forChannel: name)
         if let published {
             return (String(format: "max %.2f GHz", published), nil)
         }
@@ -382,7 +383,7 @@ struct ContentView: View {
                     let mhz = clock.clustersMHz[name] ?? 0
                     let maxInfo = clusterMaxText(name)
                     HStack(spacing: 8) {
-                        Text(clusterLabel(name))
+                        Text(clusterLabel(name, chip: info.chip))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text(String(format: "%.2f GHz", mhz / 1000))

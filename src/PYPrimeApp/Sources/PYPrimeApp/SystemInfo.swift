@@ -10,7 +10,7 @@ let appVersion = "2.4.0"
 /// <version>.<YYMMDD>.<revision on that date>, e.g. 2.4.0.261222.1.
 /// Bump the last number for further revisions on the same date; start a
 /// new date segment on a new date.
-let appBuildNumber = "2.4.0.261222.3"
+let appBuildNumber = "2.4.0.261222.4"
 
 /// One CPU core class as reported by the kernel (super, performance, efficiency, …).
 struct CoreCluster {
@@ -43,7 +43,7 @@ struct SystemInfo {
     static var current: SystemInfo {
         let chip = sysctlString("machdep.cpu.brand_string") ?? "Apple silicon"
         let total = sysctlInt("hw.physicalcpu") ?? 0
-        let clusters = coreClusters(total: total)
+        let clusters = coreClusters(total: total, chip: chip)
         let ram = UInt64(sysctlInt("hw.memsize") ?? 0)
         let intelMaxHz = sysctlInt("hw.cpufrequency_max")
         let v = ProcessInfo.processInfo.operatingSystemVersion
@@ -71,16 +71,14 @@ struct SystemInfo {
     }
 
     /// Enumerates the kernel's performance levels (hw.perflevel<n>) instead
-    /// of assuming exactly two clusters. Two levels are performance and
-    /// efficiency ("P", "E"); three levels add a super tier above them
-    /// ("S", "P", "E" — as on future S+P+E silicon). Any further levels
-    /// surface as "L<n>" rather than being silently ignored. Falls back
-    /// to an unlabelled total if no levels are reported (e.g. Intel).
-    /// Note the kernel reports only two levels on the M5, so its top tier
-    /// still shows as "P" even though Apple calls it Super in
-    /// system_profiler — "S" appears only when the kernel itself
-    /// distinguishes a third, faster tier.
-    private static func coreClusters(total: Int) -> [CoreCluster] {
+    /// of assuming exactly two clusters, then labels them from the chip's
+    /// documented tiers (see `tierLabels`) rather than from the level count
+    /// alone — the kernel reports two levels on every M-series chip, but
+    /// the base M5 is Super+Efficiency while M5 Pro/Max are Super+Performance
+    /// (their all-new performance cores replaced the efficiency cores) and
+    /// M1–M4 are Performance+Efficiency. Falls back to an unlabelled total
+    /// if no levels are reported (e.g. Intel).
+    private static func coreClusters(total: Int, chip: String) -> [CoreCluster] {
         var counts: [Int] = []
         for level in 0..<8 {
             guard let count = sysctlInt("hw.perflevel\(level).physicalcpu"), count > 0 else { break }
@@ -89,11 +87,89 @@ struct SystemInfo {
         if counts.isEmpty, total > 0 {
             return [CoreCluster(label: "", count: total, level: 0)]
         }
-        let labels: [String] = counts.count >= 3
-            ? ["S", "P", "E"] + (3..<counts.count).map { "L\($0)" }
-            : counts.count == 2 ? ["P", "E"] : ["P"]
+        let labels = tierLabels(forChip: chip, count: counts.count)
         return counts.enumerated().map {
             CoreCluster(label: labels[$0.offset], count: $0.element, level: $0.offset)
+        }
+    }
+
+    /// Single-letter tier labels ("S", "P", "E") for `count` kernel levels
+    /// on `chip`, fastest first. Known chips use their documented tiers;
+    /// unknown chips fall back to the count heuristic (two levels are
+    /// assumed P+E, three S+P+E). Further levels surface as "L<n>"
+    /// rather than being silently ignored.
+    static func tierLabels(forChip chip: String, count: Int) -> [String] {
+        let known: [String]
+        switch chip {
+        case "Apple M5": known = ["S", "E"]
+        case "Apple M5 Pro", "Apple M5 Max", "Apple M5 Ultra": known = ["S", "P"]
+        case "Apple M1", "Apple M1 Pro", "Apple M1 Max", "Apple M1 Ultra",
+             "Apple M2", "Apple M2 Pro", "Apple M2 Max", "Apple M2 Ultra",
+             "Apple M3", "Apple M3 Pro", "Apple M3 Max", "Apple M3 Ultra",
+             "Apple M4", "Apple M4 Pro", "Apple M4 Max", "Apple M4 Ultra": known = ["P", "E"]
+        default: known = count >= 3 ? ["S", "P", "E"] : ["P", "E"]
+        }
+        return (0..<count).map { i in
+            i < known.count ? known[i] : "L\(i)"
+        }
+    }
+
+    /// Tier label for a live IOReport cluster channel ("PCPU", "MCPU0",
+    /// "ECPU", …) on `chip`. The channel letter is not a tier: on M5 the
+    /// super cores report as PCPU and the second tier as MCPU (Efficiency
+    /// on the base M5, the new Performance cores on Pro/Max/Ultra —
+    /// verified on an M5: PCPU reaches ~4.0 GHz, above the 3.05 GHz
+    /// efficiency maximum), while M1–M4 use PCPU/ECPU for Performance /
+    /// Efficiency. Unknown chips fall back to the naive channel mapping.
+    static func tierLabel(chip: String, channel: String) -> String? {
+        switch chip {
+        case "Apple M5":
+            if channel.contains("PCPU") { return "S" }
+            if channel.contains("MCPU") { return "E" }
+        case "Apple M5 Pro", "Apple M5 Max", "Apple M5 Ultra":
+            if channel.contains("PCPU") { return "S" }
+            if channel.contains("MCPU") { return "P" }
+        case "Apple M1", "Apple M1 Pro", "Apple M1 Max", "Apple M1 Ultra",
+             "Apple M2", "Apple M2 Pro", "Apple M2 Max", "Apple M2 Ultra",
+             "Apple M3", "Apple M3 Pro", "Apple M3 Max", "Apple M3 Ultra",
+             "Apple M4", "Apple M4 Pro", "Apple M4 Max", "Apple M4 Ultra":
+            if channel.contains("PCPU") { return "P" }
+            if channel.contains("ECPU") { return "E" }
+        default:
+            if channel.contains("SCPU") { return "S" }
+            if channel.contains("PCPU") { return "P" }
+            if channel.contains("ECPU") { return "E" }
+            if channel.contains("MCPU") { return "M" }
+        }
+        return nil
+    }
+
+    /// Tier label for a live clock channel on this machine.
+    func tierLabel(forChannel channel: String) -> String? {
+        Self.tierLabel(chip: chip, channel: channel)
+    }
+
+    /// Full tier name ("Super", "Performance", "Efficiency", …) for a
+    /// live clock channel on this machine, falling back to the raw
+    /// channel name when it matches no known tier.
+    func tierKind(forChannel channel: String) -> String {
+        switch tierLabel(forChannel: channel) {
+        case "S": return "Super"
+        case "P": return "Performance"
+        case "E": return "Efficiency"
+        case "M": return "Medium"
+        default: return channel
+        }
+    }
+
+    /// Published maximum clock (GHz) for a live clock channel on this
+    /// machine, via its tier.
+    func maxGHz(forChannel channel: String) -> Double? {
+        switch tierLabel(forChannel: channel) {
+        case "S": return maxSuperGHz
+        case "P": return maxPerfGHz
+        case "E": return maxEffGHz
+        default: return nil
         }
     }
 
@@ -158,9 +234,10 @@ struct SystemInfo {
         "Apple M4": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.51, maxEffGHz: 3.02, memoryType: "LPDDR5X", memorySpeed: 8533),
         "Apple M4 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
         "Apple M4 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
-        "Apple M5": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.61, maxEffGHz: 3.05, memoryType: "LPDDR5X", memorySpeed: 9600),
-        "Apple M5 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
-        "Apple M5 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
+        "Apple M5": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: nil, maxEffGHz: 3.05, memoryType: "LPDDR5X", memorySpeed: 9600),
+        "Apple M5 Pro": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: 4.38, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
+        "Apple M5 Max": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: 4.38, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
+        "Apple M5 Ultra": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: 4.38, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
     ]
 }
 
