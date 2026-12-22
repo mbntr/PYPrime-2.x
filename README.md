@@ -6,7 +6,7 @@ sieve and scoring, ported to plain C; the interface is a modern SwiftUI app.
 No Python, no third-party runtime dependencies — everything ships inside
 the app.
 
-**Current build: 2.4.0.261222.2** (see [Versioning](#versioning) below).
+**Current build: 2.4.0.261222.3** (see [Versioning](#versioning) below).
 
 ## Features
 

@@ -247,6 +247,8 @@ struct ContentView: View {
     let info: SystemInfo
     @StateObject private var pane = PaneState()
     @StateObject private var coresState = ExpansionState()
+    @StateObject private var memoryState = ExpansionState()
+    @StateObject private var memoryProbe = MemoryProbe()
 
     var body: some View {
         ZStack {
@@ -407,6 +409,67 @@ struct ContentView: View {
         .transition(.opacity)
     }
 
+    private var memoryTrailing: some View {
+        HStack(spacing: 7) {
+            Text(info.memoryText)
+                .font(.system(.body, design: .monospaced))
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { memoryState.isExpanded.toggle() }
+                // Run the probe on expand, like the live clocks under
+                // Cores — but never during a benchmark, or the probe
+                // itself would skew the measurement.
+                if memoryState.isExpanded && !engine.isRunning {
+                    memoryProbe.measure()
+                }
+            } label: {
+                Image(systemName: memoryState.isExpanded ? "minus" : "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 11, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .help("Measure sequential memory bandwidth and pointer-chase latency")
+    }
+
+    private var memoryExpansion: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if engine.isRunning {
+                Text("Pause the benchmark to measure memory.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            } else if memoryProbe.isMeasuring {
+                Text("Measuring memory…")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            } else if let r = memoryProbe.result {
+                memoryMetricRow("Sequential read", String(format: "%.2f GB/s", r.readGBs),
+                                "Single-threaded sequential read over 64 MiB (larger than the L3)")
+                memoryMetricRow("Sequential write", String(format: "%.2f GB/s", r.writeGBs),
+                                "Single-threaded sequential write over 64 MiB (larger than the L3)")
+                memoryMetricRow("Pointer-chase latency", String(format: "%.1f ns", r.latencyNs),
+                                "Data-dependent pointer chase over a 48 MiB chain — an upper bound on unloaded access latency")
+            } else {
+                Text("No measurement yet.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 7)
+        .transition(.opacity)
+    }
+
+    private func memoryMetricRow(_ label: String, _ value: String, _ help: String) -> some View {
+        HStack(spacing: 8) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).fontWeight(.medium).help(help)
+        }
+        .font(.system(size: 11, design: .monospaced))
+    }
+
     private var maxClockTrailing: some View {
         Group {
             if let intelMaxHz = info.intelMaxHz {
@@ -481,7 +544,8 @@ struct ContentView: View {
                             Divider()
                             InfoRow("Clock rate") { maxClockTrailing }
                             Divider()
-                            InfoRow("Memory") { Text(info.memoryText).font(.system(.body, design: .monospaced)) }
+                            InfoRow("Memory") { memoryTrailing }
+                            if memoryState.isExpanded { memoryExpansion }
                             Divider()
                             InfoRow("macOS") { Text(info.macOS).font(.system(.body, design: .monospaced)) }
                             Divider()

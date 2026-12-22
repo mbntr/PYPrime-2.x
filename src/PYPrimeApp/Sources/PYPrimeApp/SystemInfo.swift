@@ -10,7 +10,7 @@ let appVersion = "2.4.0"
 /// <version>.<YYMMDD>.<revision on that date>, e.g. 2.4.0.261222.1.
 /// Bump the last number for further revisions on the same date; start a
 /// new date segment on a new date.
-let appBuildNumber = "2.4.0.261222.2"
+let appBuildNumber = "2.4.0.261222.3"
 
 /// One CPU core class as reported by the kernel (super, performance, efficiency, …).
 struct CoreCluster {
