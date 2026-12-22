@@ -1,5 +1,5 @@
 # PYPrime macOS
-**v2.4.0.261222.1** (see [Versioning](#versioning) below).
+**v2.4.0.261222.4** (see [Versioning](#versioning) below).
 
 A native macOS rebuild of [PYPrime](https://github.com/mbntr/PYPrime-2.x),
 The benchmark core is the original Cython
