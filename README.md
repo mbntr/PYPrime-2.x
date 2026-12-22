@@ -1,47 +1,74 @@
-# PYPrime-2.x
-PYPrime 2 is an open source python based benchmark that scales well with RAM clock, timings and overall latency, less so with CPU speed.
+# PYPrime — native macOS
 
-When compiling it yourself you should first install cython
+A native macOS rebuild of [PYPrime](https://github.com/mbntr/PYPrime-2.x),
+the prime-sieve CPU benchmark. The benchmark core is the original Cython
+sieve and scoring, ported to plain C; the interface is a modern SwiftUI app.
+No Python, no third-party runtime dependencies — everything ships inside
+the app.
 
-    pip install cython 
-  
-after that you can cythonize the .pyx file
-  
-    cython --embed -3 -o PYPrime.c PYPrime.pyx 
-    
-Now you can compile the file, on windows use something like this, this will be slightly different on your PC, 
+**Current build: 2.4.0.261222.1** (see [Versioning](#versioning) below).
 
-    cl PYPrime.c /O2 /Oi /Ot /GL /Gy /fp:fast /I "[Path to python]\include" /link /OPT:REF,ICF /LIBPATH:"[Path to python]\libs"
-    
-On linux you can use either gcc or Clang, I chose Clang as the performance is closer to what you would get on windows*
-You might have to replace "python3.7" with later versions depending on what you have currently installed
-    
-    clang -O3 -I /usr/include/python3.7 PYPrime.c -lpython3.7m -o PYPrime
-    
-    
-*Keep in mind that you can't use this version directly on Linux since uses Query Performance Counter from Kernel32.dll, which is only available on Windows, you can replace those lines of code with time.perf_counter()
+## Features
 
+- **Universal binary** — Apple Silicon and Intel, macOS 13 and later.
+- **System card** — SoC, core count with an expandable per-cluster view
+  (live P/E clocks, published maxima, core-type pills), clock rate,
+  memory size and type/speed, macOS version, benchmark version.
+- **Benchmark** — every sieve size from 1M up to 32B (2B by default),
+  configurable run count, per-run results with validity checks, and
+  copyable summary text.
+- **History** — past sessions are kept locally and can be expanded,
+  compared, or deleted.
+- **No Python** — the sieve runs natively in C, matching the original
+  benchmark's performance.
 
+## Building from source
 
-On macOS the procedure isn't as straight forward, first you have to install python 3 and Xcode, then you have to edit the output file (PYPrime.c)
-I decided to use Python 3.9 as it will also support arm based macs, but you can use basically whatever version you want
+You only need the **Xcode Command Line Tools** (which provide the Swift
+toolchain):
 
-you will find something akin to this
+```sh
+git clone https://github.com/mbntr/PYPrime-2.x.git
+cd PYPrime-2.x
+git checkout PYPrime-macOS
+./build_app.sh
+```
 
-    #include "Python.h"
+This produces:
 
-For the compilation to work you'll have to change it to the directory of your Python 3 installation, for example:
+- `build/PYPrime.app` — the universal app bundle (ad-hoc signed)
+- `build/PYPrime-macOS-universal.zip` — a zip of the app
 
-    #include "/Library/Frameworks/Python.framework/Versions/3.9/include/python3.9/Python.h"
-    
-Then you may compile the program:
+The version strings in the bundle are derived automatically from
+`appVersion` / `appBuildNumber` in
+`src/PYPrimeApp/Sources/PYPrimeApp/SystemInfo.swift`, so there is a
+single source of truth.
 
-    clang -O3 -L /Library/Frameworks/Python.framework/Versions/3.9/lib -lpython3.9 -I /Library/Frameworks/Python.framework/Versions/3.9/include/python3.9  PYPrime.c -o PYPrime
+> The app is ad-hoc signed but **not notarized**. On first launch,
+> right-click the app and choose **Open** (or allow it in
+> System Settings → Privacy & Security) if macOS blocks it.
 
+## Project layout
 
-You can find precompiled binaries for most architectures and OSes here:
+| Path | Contents |
+|---|---|
+| `src/PYPrimeCore/` | C benchmark core: the sieve (`PYPrimeCalcGen.c`) and scoring, plus the sieve-size table. Generated from the original `PYPrime.pyx` with `tools/extract_calc.py` — the algorithm is unchanged. |
+| `src/PYPrimeApp/` | SwiftUI front end: `ContentView` (UI), `BenchmarkEngine` (runs the core), `ClockMonitor` (live cluster clocks), `SystemInfo`, `HistoryStore`. |
+| `tools/` | `extract_calc.py` (Cython → C), `make_icon.swift` (app icon generator), `cli_test.c` / `cli_progress.c` (headless core tests). |
+| `build_app.sh` | Builds the universal app bundle and zip. |
 
-https://github.com/mbntr/PYPrime-2.x/releases
- 
+The only Swift dependency is
+[swift-soc-metrics](https://github.com/GoodOlClint/swift-soc-metrics),
+used for live clock telemetry on supported chips.
 
-A huge thanks goes to the guys at BenchMate without whom this wouldn't have been possible!
+## Versioning
+
+Build numbers follow `<version>.<YYMMDD>.<revision on that date>`,
+e.g. `2.4.0.261222.1`. The marketing version (`2.4.0`) is bumped
+deliberately; the date segment changes with the calendar, and the last
+number counts revisions within a day.
+
+## License
+
+MIT — see [LICENSE](LICENSE). The sieve core derives from the original
+PYPrime (© 2021 Jaakko P.).
