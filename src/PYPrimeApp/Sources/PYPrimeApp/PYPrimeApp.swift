@@ -11,6 +11,8 @@ struct PYPrimeApp: App {
         WindowGroup("PYPrime") {
             ContentView(engine: engine, clock: clock, history: history, info: info)
         }
+        // Fixed 892×620 window: .contentSize plus the NSWindow clamps in
+        // WindowStyler (no .resizable style, min/max = content size).
         .windowResizability(.contentSize)
     }
 }

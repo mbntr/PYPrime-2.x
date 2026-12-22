@@ -66,6 +66,7 @@ final class ClockMonitor: ObservableObject {
         }
     }
 
+    var peakSuperGHz: Double? { peakGHz(containing: "SCPU") }
     var peakPerformanceGHz: Double? { peakGHz(containing: "PCPU") }
     var peakEfficiencyGHz: Double? { peakGHz(containing: "ECPU") }
 
@@ -89,6 +90,7 @@ final class ClockMonitor: ObservableObject {
     func start() { samplerFailed = true }
     func pause() {}
     func resume() {}
+    var peakSuperGHz: Double? { nil }
     var peakPerformanceGHz: Double? { nil }
     var peakEfficiencyGHz: Double? { nil }
 }

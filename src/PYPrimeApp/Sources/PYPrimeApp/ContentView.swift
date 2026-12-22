@@ -13,6 +13,7 @@ final class PaneState: ObservableObject {
 }
 
 private func clusterLabel(_ name: String) -> String {
+    if name.contains("SCPU") { return "Super" }
     if name.contains("PCPU") { return "Performance" }
     if name.contains("ECPU") { return "Efficiency" }
     if name.contains("MCPU") { return "Medium" }
@@ -45,9 +46,17 @@ struct WindowStyler: NSViewRepresentable {
         window.isOpaque = false
         window.backgroundColor = .clear
 
-        // Fixed-size design: state restoration can otherwise reopen the window
-        // at a stale, larger frame. Clamp the content size and re-center once.
+        // Fixed-size design: the window must not be resizable at all.
+        // .windowResizability(.contentSize) alone still lets the frame
+        // drift (state restoration, zoom), so pin every size bound and
+        // disable resizing outright; re-centre once if a restored frame
+        // disagrees.
         let contentSize = NSSize(width: 892, height: 620)
+        // isResizable is get-only in Swift — removing .resizable from the
+        // style mask is what actually disables dragging and zooming.
+        window.styleMask.remove(.resizable)
+        window.minSize = contentSize
+        window.maxSize = contentSize
         window.contentMinSize = contentSize
         window.contentMaxSize = contentSize
         if window.contentLayoutRect.size != contentSize {
@@ -277,6 +286,7 @@ struct ContentView: View {
         return info.coreClusters.map { cluster in
             let kind: String
             switch cluster.label {
+            case "S": kind = "Super"
             case "P": kind = "Performance"
             case "E": kind = "Efficiency"
             default: kind = "Level-\(cluster.level)"
@@ -287,6 +297,7 @@ struct ContentView: View {
 
     private func clusterColor(_ cluster: CoreCluster) -> Color {
         switch cluster.label {
+        case "S": return .purple   // super
         case "P": return .orange   // performance
         case "E": return .teal     // efficiency — deliberately not the green used for valid runs
         default: return Color.secondary.opacity(0.7)
@@ -295,15 +306,15 @@ struct ContentView: View {
 
     private var coresTrailing: some View {
         HStack(spacing: 7) {
-            Text("\(info.coresTotal)").monospacedDigit()
+            Text("\(info.coresTotal)")
+                .font(.system(.body, design: .monospaced))
             // Only show the (4P · 6E) summary and pill map when the kernel
             // reports labelled core classes; Intel reports none, so it just
             // shows the total count.
             if info.coreClusters.contains(where: { !$0.label.isEmpty }) {
                 Text("(\(coresSummaryText))")
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(.secondary)
-                    .monospacedDigit()
                 // Per-core pill map, one group per class with a small gap so
                 // the classes read as two distinct sets. The row expands to
                 // live per-cluster clocks.
@@ -320,11 +331,14 @@ struct ContentView: View {
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) { coresState.isExpanded.toggle() }
             } label: {
-                // Small glyph, generous tap target.
+                // Small glyph, glyph-width wide so it right-aligns with
+                // the other InfoRow values (no dead space to its right),
+                // 18pt tall so it doesn't make the Cores row taller
+                // than every other InfoRow.
                 Image(systemName: coresState.isExpanded ? "minus" : "plus")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 11, height: 18)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -337,7 +351,8 @@ struct ContentView: View {
     private func clusterMaxText(_ name: String) -> (text: String, help: String?) {
         let observed = clock.peaksMHz[name]
         let published: Double?
-        if name.contains("PCPU") { published = info.maxPerfGHz }
+        if name.contains("SCPU") { published = info.maxSuperGHz }
+        else if name.contains("PCPU") { published = info.maxPerfGHz }
         else if name.contains("ECPU") { published = info.maxEffGHz }
         else { published = nil }
         if let published {
@@ -398,15 +413,23 @@ struct ContentView: View {
                 // Intel Macs: hw.cpufrequency_max is the one published figure
                 // (the key does not exist on Apple Silicon).
                 Text(String(format: "%.2f GHz", intelMaxHz / 1_000_000_000))
-                    .monospacedDigit()
-            } else if let p = info.maxPerfGHz, let e = info.maxEffGHz {
-                Text(String(format: "%.2f GHz P · %.2f GHz E", p, e))
-                    .monospacedDigit()
+                    .font(.system(.body, design: .monospaced))
+            } else if info.maxSuperGHz != nil || info.maxPerfGHz != nil || info.maxEffGHz != nil {
+                // Whichever published maxima the chip table carries, in
+                // S · P · E order (most chips have only P and E).
+                let published: [String] = [
+                    info.maxSuperGHz.map { String(format: "%.2f GHz S", $0) },
+                    info.maxPerfGHz.map { String(format: "%.2f GHz P", $0) },
+                    info.maxEffGHz.map { String(format: "%.2f GHz E", $0) },
+                ].compactMap { $0 }
+                Text(published.joined(separator: " · "))
+                    .font(.system(.body, design: .monospaced))
             } else {
                 // Fallback for chips not in the published table yet: the
                 // highest clocks observed this session, prefixed with ≥ so
                 // it reads as a lower bound rather than a guessed number.
                 let parts: [String] = [
+                    clock.peakSuperGHz.map { String(format: "≥ %.2f GHz S", $0) },
                     clock.peakPerformanceGHz.map { String(format: "≥ %.2f GHz P", $0) },
                     clock.peakEfficiencyGHz.map { String(format: "≥ %.2f GHz E", $0) },
                 ].compactMap { $0 }
@@ -414,10 +437,11 @@ struct ContentView: View {
                     // Telemetry permanently unavailable (e.g. Intel) rather
                     // than still warming up.
                     Text(clock.samplerFailed ? "Not available" : "Reading…")
+                        .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.tertiary)
                 } else {
                     Text(parts.joined(separator: " · "))
-                        .monospacedDigit()
+                        .font(.system(.body, design: .monospaced))
                         .help("No published maximum for this chip yet — showing the highest clocks observed this session.")
                 }
             }
@@ -430,11 +454,11 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     // Wordmark — top left, tucked under the traffic lights.
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("PYPRIME")
+                        Text("PYPRIME 2")
                             .font(.system(size: 21, weight: .bold))
                             .italic()
                             .tracking(1.4)
-                        Text(appBuildNumber)
+                        Text("v\(appBuildNumber)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
@@ -447,18 +471,21 @@ struct ContentView: View {
 
                     Card {
                         VStack(spacing: 0) {
-                            InfoRow("SoC", value: info.chip)
+                            // Every datapoint in the System card is
+                            // monospace, matching the Cores / Clock rate
+                            // rows; only the labels stay in the system font.
+                            InfoRow("SoC") { Text(info.chip).font(.system(.body, design: .monospaced)) }
                             Divider()
                             InfoRow("Cores") { coresTrailing }
                             if coresState.isExpanded { coresExpansion }
                             Divider()
                             InfoRow("Clock rate") { maxClockTrailing }
                             Divider()
-                            InfoRow("Memory") { Text(info.memoryText).monospacedDigit() }
+                            InfoRow("Memory") { Text(info.memoryText).font(.system(.body, design: .monospaced)) }
                             Divider()
-                            InfoRow("macOS", value: info.macOS)
+                            InfoRow("macOS") { Text(info.macOS).font(.system(.body, design: .monospaced)) }
                             Divider()
-                            InfoRow("Benchmark version", value: info.benchmarkVersion)
+                            InfoRow("Benchmark version") { Text(info.benchmarkVersion).font(.system(.body, design: .monospaced)) }
                         }
                     }
 
@@ -544,7 +571,6 @@ struct ContentView: View {
                 } else {
                     Button("Start benchmark") { engine.start() }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
                         .disabled(engine.guardBlocked)
                         .keyboardShortcut(.defaultAction)
                     Button("Clear results") { engine.reset() }

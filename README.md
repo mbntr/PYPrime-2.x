@@ -6,7 +6,7 @@ sieve and scoring, ported to plain C; the interface is a modern SwiftUI app.
 No Python, no third-party runtime dependencies — everything ships inside
 the app.
 
-**Current build: 2.4.0.261222.1** (see [Versioning](#versioning) below).
+**Current build: 2.4.0.261222.2** (see [Versioning](#versioning) below).
 
 ## Features
 
@@ -19,7 +19,9 @@ the app.
   copyable summary text. A sieve guard disables sizes whose allocation
   exceeds half of physical memory and warns above a quarter.
 - **History** — past sessions are kept locally and can be expanded,
-  compared, or deleted.
+  compared, or deleted. All run data lives in one standard place,
+  `~/Library/Application Support/PYPrime/history.json` (written by
+  `HistoryStore`); nothing is stored in the repository or the app bundle.
 - **No Python** — the sieve runs natively in C, matching the original
   benchmark's performance.
 
