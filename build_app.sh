@@ -14,9 +14,9 @@ else
 fi
 [ -n "$BIN" ] || { echo "Built binary not found"; exit 1; }
 # Single source of truth for the version: SystemInfo.swift.
-VERSION="$(grep -o 'let appVersion = "[^"]*"' src/PYPrimeApp/Sources/PYPrimeApp/SystemInfo.swift | sed 's/.*"\([^" ]*\)".*/\1/')"
+VERSION="$(grep -o 'let appVersion = "[^"]*"' src/PYPrimeApp/Sources/PYPrimeApp/SystemInfo.swift | awk -F'"' '{print $2}')"
 [ -n "$VERSION" ] || { echo "Could not read appVersion from SystemInfo.swift"; exit 1; }
-BUILD="$(grep -o 'let appBuildNumber = "[^"]*"' src/PYPrimeApp/Sources/PYPrimeApp/SystemInfo.swift | sed 's/.*"\([^" ]*\)".*/\1/')"
+BUILD="$(grep -o 'let appBuildNumber = "[^"]*"' src/PYPrimeApp/Sources/PYPrimeApp/SystemInfo.swift | awk -F'"' '{print $2}')"
 [ -n "$BUILD" ] || { echo "Could not read appBuildNumber from SystemInfo.swift"; exit 1; }
 echo "Architectures: $(lipo -archs "$BIN")"
 APP="$ROOT/build/PYPrime.app"
