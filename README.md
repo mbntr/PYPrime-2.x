@@ -1,9 +1,7 @@
-# PYPrime — native macOS
-
+# PYPrime macOS
 A native macOS rebuild of [PYPrime](https://github.com/mbntr/PYPrime-2.x),
 The benchmark core is the original Cython sieve and scoring, ported to plain C; 
-the interface has been updated to a modern all in one SwiftUI app.
-
+the interface has been updated to a modern all in one SwiftUI app with support for both intel and apple silicon based macs.
 ## Building from source
 
 You only need the **Xcode Command Line Tools** (which provide the Swift
