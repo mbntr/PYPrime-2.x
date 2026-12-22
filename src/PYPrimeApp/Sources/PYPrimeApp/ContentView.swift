@@ -613,7 +613,7 @@ struct ContentView: View {
                         HStack(spacing: 8) {
                             StatBox(value: String(format: "%.3f", sum.best), label: "Best (s)")
                             StatBox(value: String(format: "%.3f", sum.mean), label: "Mean (s)")
-                            StatBox(value: "± %.3f", label: "Std dev (s)")
+                            StatBox(value: String(format: "± %.3f", sum.stdDev), label: "Std dev (s)")
                             StatBox(value: "\(sum.validCount)/\(sum.runCount)",
                                     label: "Valid",
                                     tint: sum.validCount == engine.runCount ? .green : .red)
