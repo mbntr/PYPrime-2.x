@@ -10,7 +10,7 @@ let appVersion = "2.4.0"
 /// <version>.<YYMMDD>.<revision on that date>, e.g. 2.4.0.261222.1.
 /// Bump the last number for further revisions on the same date; start a
 /// new date segment on a new date.
-let appBuildNumber = "2.4.0.261222.4"
+let appBuildNumber = "2.4.0.261223.1"
 
 /// One CPU core class as reported by the kernel (super, performance, efficiency, …).
 struct CoreCluster {
@@ -41,10 +41,22 @@ struct SystemInfo {
     let memorySpeed: Int?
 
     static var current: SystemInfo {
-        let chip = sysctlString("machdep.cpu.brand_string") ?? "Apple silicon"
-        let total = sysctlInt("hw.physicalcpu") ?? 0
-        let clusters = coreClusters(total: total, chip: chip)
-        let ram = UInt64(sysctlInt("hw.memsize") ?? 0)
+        var chip = sysctlString("machdep.cpu.brand_string") ?? "Apple silicon"
+        var total = sysctlInt("hw.physicalcpu") ?? 0
+        var clusters = coreClusters(total: total, chip: chip)
+        var ram = UInt64(sysctlInt("hw.memsize") ?? 0)
+        // Dev/preview override: PYPRIME_SIMULATE_CHIP="Apple M5 Ultra"
+        // (or --simulate-ultra) renders a simulated SoC — chip name,
+        // core counts and RAM — so new layouts (the >24-core density
+        // bar, S/P summaries) can be eyeballed on hardware that isn't
+        // one. Specs, macOS version and memory type/speed still come
+        // from the real chipSpecs table for the simulated name.
+        if let sim = simulatedChip() {
+            chip = sim.chip
+            total = sim.coresTotal
+            clusters = sim.clusters
+            ram = sim.ramBytes
+        }
         let intelMaxHz = sysctlInt("hw.cpufrequency_max")
         let v = ProcessInfo.processInfo.operatingSystemVersion
         let mac = "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
@@ -90,6 +102,38 @@ struct SystemInfo {
         let labels = tierLabels(forChip: chip, count: counts.count)
         return counts.enumerated().map {
             CoreCluster(label: labels[$0.offset], count: $0.element, level: $0.offset)
+        }
+    }
+
+    /// Simulated SoC for layout preview, requested via the
+    /// PYPRIME_SIMULATE_CHIP environment variable or a --simulate-*
+    /// launch argument. Only chips with plausible published-style
+    /// numbers are defined; anything else is ignored (real hardware).
+    /// M5 Ultra doubles the M5 Max (18S + 12P) to 36S + 24P with
+    /// 256 GB unified memory — enough cores to exercise the density
+    /// bar instead of the one-pill-per-core map.
+    private static func simulatedChip() -> (chip: String, coresTotal: Int,
+                                            clusters: [CoreCluster], ramBytes: UInt64)? {
+        let env = ProcessInfo.processInfo.environment
+        let args = ProcessInfo.processInfo.arguments
+        let requested: String?
+        if let v = env["PYPRIME_SIMULATE_CHIP"], !v.isEmpty {
+            requested = v
+        } else if args.contains("--simulate-ultra") {
+            requested = "Apple M5 Ultra"
+        } else if let a = args.first(where: { $0.hasPrefix("--simulate-chip=") }) {
+            requested = String(a.dropFirst("--simulate-chip=".count))
+        } else {
+            return nil
+        }
+        switch requested {
+        case "Apple M5 Ultra", "ultra", "m5-ultra":
+            return (chip: "Apple M5 Ultra", coresTotal: 60,
+                    clusters: [CoreCluster(label: "S", count: 36, level: 0),
+                               CoreCluster(label: "P", count: 24, level: 1)],
+                    ramBytes: 256 * 1024 * 1024 * 1024)
+        default:
+            return nil
         }
     }
 

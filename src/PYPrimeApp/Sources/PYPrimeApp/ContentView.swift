@@ -27,9 +27,79 @@ private func clusterLabel(_ name: String, chip: String) -> String {
 
 // MARK: - Window chrome
 
+/// Enforces the fixed 892×620 design size. This used to live only in
+/// WindowStyler as a one-shot first-appearance pin, and the delegate
+/// version still fought itself: `windowWillResize` handed back
+/// (892, 620) as a *frame* size, but the frame is (892, 648) — content
+/// plus the title bar — so AppKit shrank the content to 592pt and
+/// `windowDidResize` then saw "frame == fixed" and never corrected it.
+/// The veto now returns the *current* frame size whatever was
+/// requested, `windowDidResize` compares the *content* size, and
+/// `minSize`/`maxSize` (frame sizes, not content sizes) go through
+/// `frameRect(forContentRect:)`. AppDelegate re-installs all of this
+/// whenever the window becomes key, since SwiftUI re-asserts its own
+/// window management on activation.
+enum FixedWindow {
+    static let contentSize = NSSize(width: 892, height: 620)
+
+    final class Delegate: NSObject, NSWindowDelegate {
+        /// Veto every resize: hand back the current frame size.
+        func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+            sender.frame.size
+        }
+
+        func windowDidResize(_ notification: Notification) {
+            guard let window = notification.object as? NSWindow,
+                  window.contentLayoutRect.size != FixedWindow.contentSize else { return }
+            window.setContentSize(FixedWindow.contentSize)
+        }
+    }
+
+    static let delegate = Delegate()
+
+    static func apply(_ window: NSWindow) {
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+
+        // Fixed-size design: no .resizable style, and every bound
+        // pinned. No state restoration either — a previously enlarged
+        // frame must not come back on launch.
+        window.styleMask.remove(.resizable)
+        let frameSize = window.frameRect(
+            forContentRect: NSRect(origin: .zero, size: contentSize)).size
+        window.minSize = frameSize
+        window.maxSize = frameSize
+        window.contentMinSize = contentSize
+        window.contentMaxSize = contentSize
+        window.isRestorable = false
+        window.delegate = delegate
+        if window.contentLayoutRect.size != contentSize {
+            window.setContentSize(contentSize)
+            window.center()
+        }
+    }
+}
+
+/// Re-asserts FixedWindow whenever SwiftUI creates or activates a
+/// window, since WindowStyler's updateNSView only runs on view updates.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { note in
+            if let window = note.object as? NSWindow { FixedWindow.apply(window) }
+        }
+        NSApplication.shared.windows.forEach(FixedWindow.apply)
+    }
+}
+
 /// Frosted-glass chrome: full-size content under a transparent title bar,
 /// hidden title text, and no opaque window background — the VisualEffectView
-/// underneath paints the real desktop blur.
+/// underneath paints the real desktop blur. Size enforcement lives in
+/// FixedWindow (see above); this is just the first-appearance backstop.
 struct WindowStyler: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
@@ -37,37 +107,11 @@ struct WindowStyler: NSViewRepresentable {
         guard let window = view.window else {
             DispatchQueue.main.async { [weak view] in
                 guard let view, let window = view.window else { return }
-                Self.apply(window)
+                FixedWindow.apply(window)
             }
             return
         }
-        Self.apply(window)
-    }
-
-    private static func apply(_ window: NSWindow) {
-        window.styleMask.insert(.fullSizeContentView)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isOpaque = false
-        window.backgroundColor = .clear
-
-        // Fixed-size design: the window must not be resizable at all.
-        // .windowResizability(.contentSize) alone still lets the frame
-        // drift (state restoration, zoom), so pin every size bound and
-        // disable resizing outright; re-centre once if a restored frame
-        // disagrees.
-        let contentSize = NSSize(width: 892, height: 620)
-        // isResizable is get-only in Swift — removing .resizable from the
-        // style mask is what actually disables dragging and zooming.
-        window.styleMask.remove(.resizable)
-        window.minSize = contentSize
-        window.maxSize = contentSize
-        window.contentMinSize = contentSize
-        window.contentMaxSize = contentSize
-        if window.contentLayoutRect.size != contentSize {
-            window.setContentSize(contentSize)
-            window.center()
-        }
+        FixedWindow.apply(window)
     }
 }
 
@@ -311,6 +355,41 @@ struct ContentView: View {
         }
     }
 
+    /// Pill map beside the core count. Up to 24 cores it is one pill per
+    /// core — the class counts stay legible at a glance. Past that (M5
+    /// Ultra and beyond) one pill per core would overflow the row, so the
+    /// map becomes a fixed-width density bar: one segment per core, but
+    /// each cluster gets a width proportional to its share of the total,
+    /// so the S/P split still reads instantly and the exact counts stay
+    /// in the "(24S · 24P)" summary beside it.
+    @ViewBuilder
+    private var corePillMap: some View {
+        if info.coresTotal <= 24 {
+            HStack(spacing: 4) {
+                ForEach(info.coreClusters, id: \.level) { cluster in
+                    HStack(spacing: 2) {
+                        ForEach(0..<cluster.count, id: \.self) { _ in
+                            Capsule().fill(clusterColor(cluster)).frame(width: 3, height: 10)
+                        }
+                    }
+                }
+            }
+        } else {
+            let budget = 132.0  // total width of the density bar, in points
+            HStack(spacing: 4) {
+                ForEach(info.coreClusters, id: \.level) { cluster in
+                    let clusterWidth = budget * Double(cluster.count) / Double(max(info.coresTotal, 1))
+                    let segment = max(1.0, (clusterWidth - Double(cluster.count - 1)) / Double(max(cluster.count, 1)))
+                    HStack(spacing: 1) {
+                        ForEach(0..<cluster.count, id: \.self) { _ in
+                            Capsule().fill(clusterColor(cluster)).frame(width: segment, height: 10)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var coresTrailing: some View {
         HStack(spacing: 7) {
             Text("\(info.coresTotal)")
@@ -322,18 +401,9 @@ struct ContentView: View {
                 Text("(\(coresSummaryText))")
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(.secondary)
-                // Per-core pill map, one group per class with a small gap so
-                // the classes read as two distinct sets. The row expands to
+                // Per-core pill map (see corePillMap). The row expands to
                 // live per-cluster clocks.
-                HStack(spacing: 4) {
-                    ForEach(info.coreClusters, id: \.level) { cluster in
-                        HStack(spacing: 2) {
-                            ForEach(0..<cluster.count, id: \.self) { _ in
-                                Capsule().fill(clusterColor(cluster)).frame(width: 3, height: 10)
-                            }
-                        }
-                    }
-                }
+                corePillMap
             }
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) { coresState.isExpanded.toggle() }
@@ -799,13 +869,17 @@ struct RunRow: View {
                         .foregroundStyle(valid ? Color.green : Color.red)
                         .help(valid ? "Valid run — prime found" : "Invalid run — no prime found")
                     Spacer()
+                    // Fixed-width right-aligned columns so the prime counts
+                    // and times stack into one monospace table down the rows.
                     Text(formatNumber(prime))
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .frame(width: 96, alignment: .trailing)
                         .lineLimit(1)
                     Text(String(format: "%.3f s", seconds))
                         .font(.system(.body, design: .monospaced))
                         .fontWeight(.medium)
+                        .frame(width: 92, alignment: .trailing)
                 }
                 .padding(.vertical, 7)
                 .padding(.horizontal, 10)
