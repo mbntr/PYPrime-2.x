@@ -8,7 +8,11 @@ let package = Package(
         // MIT-licensed; reads live per-cluster CPU frequency from the private
         // IOReport framework (same source powermetrics uses) without sudo.
         // Bundled into the app at build time — nothing for the user to install.
-        .package(url: "https://github.com/GoodOlClint/swift-soc-metrics.git", from: "0.4.0"),
+        // Vendored (Vendor/swift-soc-metrics) with one patch: its DVFS table
+        // loader trusted `acc-clusters` byte 0, which is wrong on the M5
+        // (E tier never matched a table) — the vendored copy scans all
+        // voltage-statesN-sram keys instead.
+        .package(path: "Vendor/swift-soc-metrics"),
     ],
     targets: [
         .target(

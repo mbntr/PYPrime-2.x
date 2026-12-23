@@ -441,9 +441,23 @@ struct ContentView: View {
     private var coresExpansion: some View {
         VStack(alignment: .leading, spacing: 5) {
             if clock.samplerFailed {
-                Text("Clock telemetry unavailable on this system.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let maxGHz = info.intelMaxGHz {
+                    // Intel exposes no live per-cluster telemetry, but
+                    // the OS does publish the maximum frequency.
+                    HStack(spacing: 8) {
+                        Text("Maximum")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "max %.2f GHz", maxGHz))
+                            .fontWeight(.medium)
+                            .help("Published maximum from the OS (hw.cpufrequency_max)")
+                    }
+                    .font(.system(size: 11, design: .monospaced))
+                } else {
+                    Text("Clock telemetry unavailable on this system.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } else if clock.clustersMHz.isEmpty {
                 Text("Reading clocks…")
                     .font(.caption)
@@ -516,9 +530,9 @@ struct ContentView: View {
                     .foregroundStyle(.tertiary)
             } else if let r = memoryProbe.result {
                 memoryMetricRow("Sequential read", String(format: "%.2f GB/s", r.readGBs),
-                                "Single-threaded sequential read over 64 MiB (larger than the L3)")
+                                "Multi-threaded sequential read over 256 MiB (larger than the L3), best of three passes")
                 memoryMetricRow("Sequential write", String(format: "%.2f GB/s", r.writeGBs),
-                                "Single-threaded sequential write over 64 MiB (larger than the L3)")
+                                "Multi-threaded sequential write over 256 MiB (larger than the L3), best of three passes")
                 memoryMetricRow("Pointer-chase latency", String(format: "%.1f ns", r.latencyNs),
                                 "Data-dependent pointer chase over a 48 MiB chain — an upper bound on unloaded access latency")
             } else {
@@ -592,7 +606,7 @@ struct ContentView: View {
                             .font(.system(size: 21, weight: .bold))
                             .italic()
                             .tracking(1.4)
-                        Text("v\(appBuildNumber)")
+                        Text("v\(appBuildNumber) alpha")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IOKit
 
 /// Single source of truth for the marketing version — shown in the
 /// "Benchmark version" row and as CFBundleShortVersionString.
@@ -10,7 +11,7 @@ let appVersion = "2.4.0"
 /// <version>.<YYMMDD>.<revision on that date>, e.g. 2.4.0.261222.1.
 /// Bump the last number for further revisions on the same date; start a
 /// new date segment on a new date.
-let appBuildNumber = "2.4.0.261223.1"
+let appBuildNumber = "2.4.0.261223.2"
 
 /// One CPU core class as reported by the kernel (super, performance, efficiency, …).
 struct CoreCluster {
@@ -59,7 +60,7 @@ struct SystemInfo {
         }
         let intelMaxHz = sysctlInt("hw.cpufrequency_max")
         let v = ProcessInfo.processInfo.operatingSystemVersion
-        let mac = "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+        let mac = Self.macOSDescription(v)
         let spec = chipSpecs[chip]
         // Published specifications win (they carry the speed macOS never
         // exposes on Apple silicon); only unrecognised SoCs fall through
@@ -67,10 +68,17 @@ struct SystemInfo {
         let memory = spec?.memoryType != nil
             ? (type: spec?.memoryType, speed: spec?.memorySpeed)
             : probeMemoryFromSystemProfiler()
+        // Maximum clocks: the OS's own DVFS tables (IORegistry
+        // voltage-states) are authoritative and work for every Apple
+        // silicon chip, including ones the static table has never
+        // heard of; the published table is only the fallback when the
+        // registry scan finds nothing.
+        let osMaxima = Self.osDVFSMaxima()
         return SystemInfo(chip: chip, coresTotal: total, coreClusters: clusters,
                           ramBytes: ram, macOS: mac,
-                          maxSuperGHz: spec?.maxSuperGHz,
-                          maxPerfGHz: spec?.maxPerfGHz, maxEffGHz: spec?.maxEffGHz,
+                          maxSuperGHz: osMaxima["S"] ?? spec?.maxSuperGHz,
+                          maxPerfGHz: osMaxima["P"] ?? spec?.maxPerfGHz,
+                          maxEffGHz: osMaxima["E"] ?? spec?.maxEffGHz,
                           intelMaxHz: intelMaxHz,
                           memoryType: memory.type, memorySpeed: memory.speed)
     }
@@ -99,10 +107,106 @@ struct SystemInfo {
         if counts.isEmpty, total > 0 {
             return [CoreCluster(label: "", count: total, level: 0)]
         }
-        let labels = tierLabels(forChip: chip, count: counts.count)
-        return counts.enumerated().map {
-            CoreCluster(label: labels[$0.offset], count: $0.element, level: $0.offset)
+        // Prefer the OS's own tier names (hw.perflevel<n>.name: "Super",
+        // "Performance", "Efficiency", …) — they need no per-chip
+        // knowledge and handle three-tier parts like the M6. Fall back
+        // to the documented table when a name is missing.
+        var labels: [String?] = counts.indices.map { i in
+            guard let name = sysctlString("hw.perflevel\(i).name") else { return nil }
+            switch name.lowercased() {
+            case "super": return "S"
+            case "performance": return "P"
+            case "efficiency": return "E"
+            case "medium": return "M"
+            default: return nil
+            }
         }
+        if labels.contains(nil) {
+            let fallback = tierLabels(forChip: chip, count: counts.count)
+            labels = labels.enumerated().map { $0.element ?? fallback[$0.offset] }
+        }
+        return counts.enumerated().map {
+            CoreCluster(label: labels[$0.offset] ?? "", count: $0.element, level: $0.offset)
+        }
+    }
+
+    /// Maximum clock per tier (GHz), read from the OS's own DVFS tables
+    /// in the IORegistry (`voltage-statesN-sram`: 8-byte (freq, voltage)
+    /// records, frequencies in Hz/kHz/MHz by magnitude). There is no
+    /// sysctl for per-cluster maxima, but the tables are the ground
+    /// truth behind powermetrics. Every key 1...9 is scanned (the
+    /// `acc-clusters` byte-0 index is unreliable — see the vendored
+    /// SoCMetrics patch), the tables are ranked by their top frequency,
+    /// and the top `hw.nperflevels` are zipped with the perflevel names
+    /// in order (perflevel0 is fastest). The GPU table sorts below
+    /// every CPU table on known Apple silicon and is dropped by the
+    /// count. Returns an empty map off Apple silicon.
+    private static func osDVFSMaxima() -> [String: Double] {
+        guard let levels = sysctlInt("hw.nperflevels"), levels > 0 else { return [:] }
+        var names: [String] = []
+        for level in 0..<levels {
+            guard let name = sysctlString("hw.perflevel\(level).name") else { return [:] }
+            switch name.lowercased() {
+            case "super": names.append("S")
+            case "performance": names.append("P")
+            case "efficiency": names.append("E")
+            case "medium": names.append("M")
+            default: return [:]
+            }
+        }
+        var maxima: [Double] = []  // GHz, one per voltage-states table
+        for n in 1...9 {
+            guard let data = searchRegistryData(key: "voltage-states\(n)-sram") else { continue }
+            var tableMax = 0.0
+            data.withUnsafeBytes { raw in
+                for i in stride(from: 0, to: data.count - 7, by: 8) {
+                    var m = Double(raw.loadUnaligned(fromByteOffset: i, as: UInt32.self))
+                    if m >= 1e8 { m /= 1e6 } else if m >= 1e5 { m /= 1e3 }
+                    tableMax = max(tableMax, m)
+                }
+            }
+            if tableMax > 0 { maxima.append(tableMax / 1000) }
+        }
+        guard maxima.count >= levels else { return [:] }
+        maxima.sort(by: >)
+        var result: [String: Double] = [:]
+        for (label, ghz) in zip(names, maxima.prefix(levels)) {
+            result[label] = ghz
+        }
+        return result
+    }
+
+    /// First IORegistry node (IOService plane, recursive) carrying `key`.
+    private static func searchRegistryData(key: String) -> Data? {
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        guard root != 0 else { return nil }
+        defer { IOObjectRelease(root) }
+        let value = IORegistryEntrySearchCFProperty(
+            root, kIOServicePlane, key as CFString, kCFAllocatorDefault,
+            IOOptionBits(kIORegistryIterateRecursively))
+        return value as? Data
+    }
+
+    /// "macOS Tahoe 26.3.1" — codename first, then the version. Codename
+    /// lookup is by major version (26 = Tahoe, 15 = Sequoia, …); the
+    /// 10.x releases are keyed by minor version.
+    private static func macOSDescription(_ v: OperatingSystemVersion) -> String {
+        let codename: String?
+        switch v.majorVersion {
+        case 26: codename = "Tahoe"
+        case 15: codename = "Sequoia"
+        case 14: codename = "Sonoma"
+        case 13: codename = "Ventura"
+        case 12: codename = "Monterey"
+        case 11: codename = "Big Sur"
+        case 10: codename = [15: "Catalina", 14: "Mojave", 13: "High Sierra",
+                             12: "Sierra", 11: "El Capitan", 10: "Yosemite",
+                             9: "Mavericks", 8: "Mountain Lion", 7: "Lion",
+                             6: "Snow Leopard", 5: "Leopard", 4: "Tiger"][v.minorVersion]
+        default: codename = nil
+        }
+        let version = "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+        return codename.map { "macOS \($0) \(version)" } ?? "macOS \(version)"
     }
 
     /// Simulated SoC for layout preview, requested via the
@@ -146,7 +250,9 @@ struct SystemInfo {
         let known: [String]
         switch chip {
         case "Apple M5": known = ["S", "E"]
+        case "Apple M6": known = ["S", "P", "E"]
         case "Apple M5 Pro", "Apple M5 Max", "Apple M5 Ultra": known = ["S", "P"]
+        case "Apple A18 Pro": known = ["P", "E"]
         case "Apple M1", "Apple M1 Pro", "Apple M1 Max", "Apple M1 Ultra",
              "Apple M2", "Apple M2 Pro", "Apple M2 Max", "Apple M2 Ultra",
              "Apple M3", "Apple M3 Pro", "Apple M3 Max", "Apple M3 Ultra",
@@ -168,11 +274,23 @@ struct SystemInfo {
     static func tierLabel(chip: String, channel: String) -> String? {
         switch chip {
         case "Apple M5":
+            // Super reports as PCPU; the second tier as ECPU on the base
+            // M5 (verified on hardware) and MCPU on some variants.
             if channel.contains("PCPU") { return "S" }
-            if channel.contains("MCPU") { return "E" }
+            if channel.contains("ECPU") || channel.contains("MCPU") { return "E" }
         case "Apple M5 Pro", "Apple M5 Max", "Apple M5 Ultra":
             if channel.contains("PCPU") { return "S" }
+            if channel.contains("MCPU") || channel.contains("ECPU") { return "P" }
+        case "Apple M6":
+            // Three tiers; channel names are unverified on hardware, so
+            // this follows the M5 lettering with an added ECPU tier.
+            if channel.contains("SCPU") { return "S" }
+            if channel.contains("PCPU") { return "P" }
+            if channel.contains("ECPU") { return "E" }
             if channel.contains("MCPU") { return "P" }
+        case "Apple A18 Pro":
+            if channel.contains("PCPU") { return "P" }
+            if channel.contains("ECPU") { return "E" }
         case "Apple M1", "Apple M1 Pro", "Apple M1 Max", "Apple M1 Ultra",
              "Apple M2", "Apple M2 Pro", "Apple M2 Max", "Apple M2 Ultra",
              "Apple M3", "Apple M3 Pro", "Apple M3 Max", "Apple M3 Ultra",
@@ -204,6 +322,14 @@ struct SystemInfo {
         case "M": return "Medium"
         default: return channel
         }
+    }
+
+    /// Intel only: single published maximum frequency (GHz) from
+    /// hw.cpufrequency_max — the OS-reported ceiling, shown in place of
+    /// live per-cluster telemetry, which Intel does not expose.
+    var intelMaxGHz: Double? {
+        guard let hz = intelMaxHz, hz > 0 else { return nil }
+        return Double(hz) / 1e9
     }
 
     /// Published maximum clock (GHz) for a live clock channel on this
@@ -264,24 +390,31 @@ struct SystemInfo {
 
     private static let chipSpecs: [String: ChipSpec] = [
         "Apple M1": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.23, maxEffGHz: 2.06, memoryType: "LPDDR4X", memorySpeed: 4266),
-        "Apple M1 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR4X", memorySpeed: nil),
-        "Apple M1 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR4X", memorySpeed: nil),
-        "Apple M1 Ultra": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR4X", memorySpeed: nil),
+        "Apple M1 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.23, maxEffGHz: 2.06, memoryType: "LPDDR4X", memorySpeed: nil),
+        "Apple M1 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.23, maxEffGHz: 2.06, memoryType: "LPDDR4X", memorySpeed: nil),
+        "Apple M1 Ultra": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.23, maxEffGHz: 2.06, memoryType: "LPDDR4X", memorySpeed: nil),
         "Apple M2": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.49, maxEffGHz: 2.65, memoryType: "LPDDR5", memorySpeed: 6400),
-        "Apple M2 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5", memorySpeed: nil),
-        "Apple M2 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5", memorySpeed: nil),
-        "Apple M2 Ultra": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5", memorySpeed: nil),
+        "Apple M2 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.70, maxEffGHz: 2.65, memoryType: "LPDDR5", memorySpeed: nil),
+        "Apple M2 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.70, maxEffGHz: 2.65, memoryType: "LPDDR5", memorySpeed: nil),
+        "Apple M2 Ultra": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 3.70, maxEffGHz: 2.65, memoryType: "LPDDR5", memorySpeed: nil),
         "Apple M3": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.05, maxEffGHz: 2.90, memoryType: "LPDDR5", memorySpeed: 6400),
-        "Apple M3 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5", memorySpeed: nil),
-        "Apple M3 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5", memorySpeed: nil),
-        "Apple M3 Ultra": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5", memorySpeed: nil),
+        "Apple M3 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.12, maxEffGHz: 2.90, memoryType: "LPDDR5", memorySpeed: nil),
+        "Apple M3 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.12, maxEffGHz: 2.90, memoryType: "LPDDR5", memorySpeed: nil),
+        "Apple M3 Ultra": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.12, maxEffGHz: 2.90, memoryType: "LPDDR5", memorySpeed: nil),
         "Apple M4": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.51, maxEffGHz: 3.02, memoryType: "LPDDR5X", memorySpeed: 8533),
-        "Apple M4 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
-        "Apple M4 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
+        "Apple M4 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.51, maxEffGHz: 3.02, memoryType: "LPDDR5X", memorySpeed: nil),
+        "Apple M4 Max": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.51, maxEffGHz: 3.02, memoryType: "LPDDR5X", memorySpeed: nil),
+        "Apple M4 Ultra": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.51, maxEffGHz: 3.02, memoryType: "LPDDR5X", memorySpeed: nil),
+        "Apple A18 Pro": ChipSpec(maxSuperGHz: nil, maxPerfGHz: 4.04, maxEffGHz: 2.42, memoryType: "LPDDR5", memorySpeed: 8533),
         "Apple M5": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: nil, maxEffGHz: 3.05, memoryType: "LPDDR5X", memorySpeed: 9600),
         "Apple M5 Pro": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: 4.38, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
         "Apple M5 Max": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: 4.38, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
         "Apple M5 Ultra": ChipSpec(maxSuperGHz: 4.61, maxPerfGHz: 4.38, maxEffGHz: nil, memoryType: "LPDDR5X", memorySpeed: nil),
+        // M6 (2S + 4P + 6E, launched Sep 2026) has no published clock
+        // maxima yet; OS DVFS derivation covers it, and tierLabels
+        // gives it its three tiers. Memory family/speed unconfirmed,
+        // so left nil rather than guessed.
+        "Apple M6": ChipSpec(maxSuperGHz: nil, maxPerfGHz: nil, maxEffGHz: nil, memoryType: nil, memorySpeed: nil),
     ]
 }
 
