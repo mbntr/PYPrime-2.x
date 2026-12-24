@@ -1,47 +1,65 @@
-# PYPrime-2.x
-PYPrime 2 is an open source python based benchmark that scales well with RAM clock, timings and overall latency, less so with CPU speed.
+# PYPrime macOS
+**v2.4.0.261222.4** (see [Versioning](#versioning) below).
 
-When compiling it yourself you should first install cython
+A native macOS rebuild of [PYPrime](https://github.com/mbntr/PYPrime-2.x),
+The benchmark core is the original Cython
+sieve and scoring, ported to plain C, performance is nonetheless identical.
+The GUI is a modern macOS native SwiftUI.
 
-    pip install cython 
-  
-after that you can cythonize the .pyx file
-  
-    cython --embed -3 -o PYPrime.c PYPrime.pyx 
-    
-Now you can compile the file, on windows use something like this, this will be slightly different on your PC, 
+## New features
+- Compatibility for Apple silicon and Intel has been added
+- New memory bandwidth and latency tests have been added
+- Results can now be saved
 
-    cl PYPrime.c /O2 /Oi /Ot /GL /Gy /fp:fast /I "[Path to python]\include" /link /OPT:REF,ICF /LIBPATH:"[Path to python]\libs"
-    
-On linux you can use either gcc or Clang, I chose Clang as the performance is closer to what you would get on windows*
-You might have to replace "python3.7" with later versions depending on what you have currently installed
-    
-    clang -O3 -I /usr/include/python3.7 PYPrime.c -lpython3.7m -o PYPrime
-    
-    
-*Keep in mind that you can't use this version directly on Linux since uses Query Performance Counter from Kernel32.dll, which is only available on Windows, you can replace those lines of code with time.perf_counter()
+## Running the app
+Unlike previous builds of PYPrime, this requires no additional dependencies (like Xcode Command line tools) or a specific version of python to be installed.
 
+## Building from source
 
+You only need the **Xcode Command Line Tools** (which provide the Swift
+toolchain):
 
-On macOS the procedure isn't as straight forward, first you have to install python 3 and Xcode, then you have to edit the output file (PYPrime.c)
-I decided to use Python 3.9 as it will also support arm based macs, but you can use basically whatever version you want
+```sh
+git clone https://github.com/mbntr/PYPrime-2.x.git
+cd PYPrime-2.x
+git checkout PYPrime-macOS
+./build_app.sh
+```
 
-you will find something akin to this
+This produces:
 
-    #include "Python.h"
+- `build/PYPrime.app` — the universal app bundle (ad-hoc signed)
+- `build/PYPrime-macOS-universal.zip` — a zip of the app
 
-For the compilation to work you'll have to change it to the directory of your Python 3 installation, for example:
+The version strings in the bundle are derived automatically from
+`appVersion` / `appBuildNumber` in
+`src/PYPrimeApp/Sources/PYPrimeApp/SystemInfo.swift`, so there is a
+single source of truth.
 
-    #include "/Library/Frameworks/Python.framework/Versions/3.9/include/python3.9/Python.h"
-    
-Then you may compile the program:
+> The app is ad-hoc signed but **not notarized**. On first launch,
+> right-click the app and choose **Open** (or allow it in
+> System Settings → Privacy & Security) if macOS blocks it.
 
-    clang -O3 -L /Library/Frameworks/Python.framework/Versions/3.9/lib -lpython3.9 -I /Library/Frameworks/Python.framework/Versions/3.9/include/python3.9  PYPrime.c -o PYPrime
+## Project layout
 
+| Path | Contents |
+|---|---|
+| `src/PYPrimeCore/` | C benchmark core: the sieve (`PYPrimeCalcGen.c`) and scoring, plus the sieve-size table. Generated from the original `PYPrime.pyx` with `tools/extract_calc.py` — the algorithm is unchanged. |
+| `src/PYPrimeApp/` | SwiftUI front end: `ContentView` (UI), `BenchmarkEngine` (runs the core), `ClockMonitor` (live cluster clocks), `SystemInfo`, `HistoryStore`. |
+| `tools/` | `extract_calc.py` (Cython → C), `make_icon.swift` (app icon generator), `cli_test.c` / `cli_progress.c` (headless core tests). |
+| `build_app.sh` | Builds the universal app bundle and zip. |
 
-You can find precompiled binaries for most architectures and OSes here:
+The only Swift dependency is
+[swift-soc-metrics](https://github.com/GoodOlClint/swift-soc-metrics),
+used for live clock telemetry on supported chips.
 
-https://github.com/mbntr/PYPrime-2.x/releases
- 
+## Versioning
 
-A huge thanks goes to the guys at BenchMate without whom this wouldn't have been possible!
+Build numbers follow `<version>.<YYMMDD>.<revision on that date>`,
+e.g. `2.4.0.261222.1`. The marketing version (`2.4.0`) is bumped
+deliberately; the date segment changes with the calendar, and the last
+number counts revisions within a day.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
